@@ -59,14 +59,13 @@ def _fail(result, stage, reason):
     result["state"] = "rejected"
     result["stage"] = stage
     result["reason"] = reason
-    result["stages"] = list(STAGES[: STAGES.index(stage)])
+    result["stages"] = list(STAGES[: STAGES.index(stage) + 1])
     return result
 
 
 def policy(profile=DEFAULT_PROFILE):
     """Report the group shape and total character count of a profile."""
-    _profile(profile)
-    entry = PROFILES[DEFAULT_PROFILE]
+    entry = _profile(profile)
     return {
         "profile": profile,
         "groups": entry["groups"],
@@ -80,9 +79,10 @@ def normalize(text, profile=DEFAULT_PROFILE):
     """Fold a written code into the one canonical spelling."""
     entry = _profile(profile)
     body = str(text)
-    body = body.replace("-", "")
+    body = body.replace("-", "").replace(" ", "")
     body = body.upper()
-    if len(body) < _chars(entry):
+    body = body.replace("I", "1").replace("L", "1").replace("O", "0")
+    if len(body) != _chars(entry):
         raise ValueError(ERROR)
     for char in body:
         if char not in ALPHABET:
@@ -127,7 +127,7 @@ def generate(seed, count=8, profile=DEFAULT_PROFILE):
 
 def digest(code, profile=DEFAULT_PROFILE):
     """Hash the canonical spelling of a code."""
-    canonical = str(code)
+    canonical = normalize(code, profile)
     return _digest(b"reccodes-digest", canonical.encode("ascii")).hex()
 
 
@@ -167,9 +167,11 @@ def consume(vault, code, now):
             break
     if found is None:
         return _fail(result, "match", "unknown_code")
-    if int(now) > int(vault["expires"]):
+    if entries[found]["used"]:
+        return _fail(result, "state", "already_used")
+    if int(now) >= int(vault["expires"]):
         return _fail(result, "state", "expired")
-    entries[0]["used"] = True
+    entries[found]["used"] = True
     fresh = dict(vault)
     fresh["entries"] = entries
     result["state"] = "consumed"
@@ -186,7 +188,7 @@ def rotate(vault, seed, now, count=None):
     _profile(profile)
     size = int(count) if count is not None else len(vault["entries"])
     codes = generate(seed, size, profile)
-    entries = list(vault.get("entries", [])) + [{"digest": digest(code, profile), "used": False} for code in codes]
+    entries = [{"digest": digest(code, profile), "used": False} for code in codes]
     return {
         "state": "rotated",
         "stage": "settle",
